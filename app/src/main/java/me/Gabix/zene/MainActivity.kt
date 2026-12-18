@@ -407,12 +407,9 @@ class MainActivity : ComponentActivity() {
                     androidx.media3.common.MediaMetadata.Builder()
                         .setTitle(it.title)
                         .setArtist(it.artist)
-                        .setArtworkUri(
-                            android.content.ContentUris.withAppendedId(
-                                android.net.Uri.parse("content://media/external/audio/albumart"),
-                                it.albumId
-                            )
-                        )
+                        // A dal saját fájl-URI-ja: ebből a CoverBitmapLoader
+                        // olvassa ki a beágyazett borítót az értesítéshez.
+                        .setArtworkUri(it.contentUri)
                         .build()
                 )
                 .build()

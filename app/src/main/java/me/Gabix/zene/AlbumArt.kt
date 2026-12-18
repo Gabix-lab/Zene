@@ -123,13 +123,21 @@ object AlbumArtLoader {
      * képet, amit szintén a Rust dekódol.
      */
     private fun embeddedArt(context: Context, song: AudioItem, targetPx: Int): Bitmap? {
-        readId3v2Tag(context, song.contentUri)?.let { tag ->
+        return coverFromUri(context, song.contentUri, targetPx)
+    }
+
+    /**
+     * Egy zenei fájl URI-jából a beágyazett borító kiolvasása és kicsinyítése
+     * (az értesítés is ezt használja). A képfeldolgozás a Rust magban van.
+     */
+    fun coverFromUri(context: Context, uri: Uri, targetPx: Int): Bitmap? {
+        readId3v2Tag(context, uri)?.let { tag ->
             bitmapFromRgba(RustCore.decodeCover(tag, targetPx))?.let { return it }
         }
 
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, song.contentUri)
+            retriever.setDataSource(context, uri)
             retriever.embeddedPicture?.let { picture ->
                 bitmapFromRgba(RustCore.decodeImage(picture, targetPx))
             }
@@ -154,6 +162,12 @@ object AlbumArtLoader {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /** Képbájtok (JPEG/PNG) dekódolása a Rust maggal, megadott méretre. */
+    fun decodeImageBytes(bytes: ByteArray, targetPx: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        return bitmapFromRgba(RustCore.decodeImage(bytes, targetPx))
     }
 
     /**

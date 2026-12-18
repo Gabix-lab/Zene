@@ -67,6 +67,9 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, player!!)
             .setSessionActivity(pendingIntent)
+            // Az értesítés borítója: az aktuális dal saját beágyazett képe,
+            // amit a Rust mag dekódol (content:// URI-kat is kezel).
+            .setBitmapLoader(CoverBitmapLoader(this))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
