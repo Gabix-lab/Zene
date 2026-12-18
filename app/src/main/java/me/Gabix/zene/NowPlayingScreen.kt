@@ -18,7 +18,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -156,7 +155,7 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Slider(
+            ZeneSlider(
                 value = currentPos.toFloat(),
                 onValueChange = { localSliderValue = it },
                 onValueChangeFinished = {
@@ -164,6 +163,8 @@ fun NowPlayingScreen(
                     localSliderValue = null
                 },
                 valueRange = 0f..maxOf(duration.toFloat(), 1f),
+                trackHeight = 10.dp,
+                thumbSize = 22.dp,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -243,10 +244,9 @@ fun NowPlayingScreen(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
-                Slider(
+                ZeneSlider(
                     value = appVolume,
                     onValueChange = onVolumeChanged,
-                    valueRange = 0f..1f,
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 8.dp)

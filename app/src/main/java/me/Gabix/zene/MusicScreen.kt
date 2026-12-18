@@ -59,7 +59,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -968,10 +967,9 @@ fun SettingsView(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.width(48.dp)
                     )
-                    Slider(
+                    ZeneSlider(
                         value = appVolume,
                         onValueChange = onVolumeChanged,
-                        valueRange = 0f..1f,
                         modifier = Modifier.weight(1f)
                     )
                 }
