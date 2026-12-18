@@ -42,10 +42,18 @@ class PlaybackService : MediaSessionService() {
         player?.addListener(object : Player.Listener {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 updateNotificationLayout()
+                RustCore.syncMode(
+                    repeatMode == Player.REPEAT_MODE_ONE,
+                    player?.shuffleModeEnabled == true
+                )
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 updateNotificationLayout()
+                RustCore.syncMode(
+                    player?.repeatMode == Player.REPEAT_MODE_ONE,
+                    shuffleModeEnabled
+                )
             }
         })
 
@@ -139,20 +147,19 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun cyclePlaybackMode(player: Player) {
-        if (player.shuffleModeEnabled) {
-            player.shuffleModeEnabled = false
-            player.repeatMode = Player.REPEAT_MODE_ALL
-            return
-        }
-        when (player.repeatMode) {
-            Player.REPEAT_MODE_ALL -> player.repeatMode = Player.REPEAT_MODE_ONE
-            Player.REPEAT_MODE_ONE -> {
+        // A mód állapotgépe a Rust magban él: 0 = Összes, 1 = Egy dal, 2 = Keverés.
+        when (RustCore.cycleMode()) {
+            1 -> {
+                player.shuffleModeEnabled = false
+                player.repeatMode = Player.REPEAT_MODE_ONE
+            }
+            2 -> {
                 player.repeatMode = Player.REPEAT_MODE_ALL
                 player.shuffleModeEnabled = true
             }
             else -> {
-                player.repeatMode = Player.REPEAT_MODE_ALL
                 player.shuffleModeEnabled = false
+                player.repeatMode = Player.REPEAT_MODE_ALL
             }
         }
     }

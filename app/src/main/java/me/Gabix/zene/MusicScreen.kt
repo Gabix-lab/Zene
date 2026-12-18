@@ -91,19 +91,6 @@ fun formatTime(ms: Long): String {
     return String.format("%d:%02d", minutes, seconds)
 }
 
-private fun splitArtists(artistString: String): List<String> {
-    val delimiters = Regex("[,&/]|\\s+feat\\.?\\s+|\\s+ft\\.?\\s+", RegexOption.IGNORE_CASE)
-    return artistString.split(delimiters)
-        .map { it.trim() }
-        .filter {
-            it.isNotEmpty() &&
-                !it.equals("unknown", ignoreCase = true) &&
-                !it.equals("<unknown>", ignoreCase = true) &&
-                !it.equals("ismeretlen előadó", ignoreCase = true)
-        }
-        .ifEmpty { listOf("Ismeretlen előadó") }
-}
-
 @Composable
 fun MusicScreen(
     songs: List<AudioItem>,
@@ -138,26 +125,10 @@ fun MusicScreen(
         scope.launch { pagerState.animateScrollToPage(page) }
     }
 
-    val artistsGrouped = remember(songs) {
-        val map = mutableMapOf<String, MutableList<AudioItem>>()
-        songs.forEach { song ->
-            splitArtists(song.artist).forEach { artist ->
-                map.getOrPut(artist) { mutableListOf() }.add(song)
-            }
-        }
-        map.toSortedMap()
-    }
-
-    val filteredSongs = remember(songs, searchQuery) {
-        if (searchQuery.isBlank()) {
-            songs
-        } else {
-            songs.filter { song ->
-                song.title.contains(searchQuery, ignoreCase = true) ||
-                    song.artist.contains(searchQuery, ignoreCase = true)
-            }
-        }
-    }
+    // Keresés és előadók csoportosítása a Rust magban történik.
+    val artistsGrouped = remember(songs, searchQuery) { RustCore.artists(searchQuery) }
+    val totalArtistCount = remember(songs) { RustCore.artists("").size }
+    val filteredSongs = remember(songs, searchQuery) { RustCore.searchSongs(searchQuery) }
 
     val isModeActive = isShuffleMode || repeatMode != Player.REPEAT_MODE_OFF
 
@@ -225,6 +196,9 @@ fun MusicScreen(
                         },
                         label = "HeaderAnimation"
                     ) { artist ->
+                        val artistHeaderSongCount = remember(artist, songs) {
+                            artist?.let { RustCore.artistSongs(it).size } ?: 0
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -250,7 +224,7 @@ fun MusicScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${artistsGrouped[artist].orEmpty().size} dal",
+                                            text = "$artistHeaderSongCount dal",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -272,7 +246,7 @@ fun MusicScreen(
                                             text = if (selectedTab == 0) {
                                                 "${songs.size} dal • $modeLabel"
                                             } else {
-                                                "${artistsGrouped.size} előadó • $modeLabel"
+                                                "$totalArtistCount előadó • $modeLabel"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -422,7 +396,9 @@ fun MusicScreen(
                         label = "ContentAnimation"
                     ) { artist ->
                         if (artist != null) {
-                            val artistSongs = artistsGrouped[artist].orEmpty()
+                            val artistSongs = remember(artist, songs) {
+                                RustCore.artistSongs(artist)
+                            }
                             SongsListView(
                                 songs = artistSongs,
                                 currentMediaId = currentMediaId,
@@ -466,12 +442,12 @@ fun MusicScreen(
                                     }
 
                                     else -> {
-                                        val filteredArtists = if (searchQuery.isBlank()) {
-                                            artistsGrouped.keys.toList()
-                                        } else {
-                                            artistsGrouped.keys.filter {
-                                                it.contains(searchQuery, ignoreCase = true)
-                                            }
+                                        // A találati lista már a Rust mag keresése alapján szűrt.
+                                        val filteredArtists = remember(artistsGrouped) {
+                                            artistsGrouped.map { it.name }
+                                        }
+                                        val artistCounts = remember(artistsGrouped) {
+                                            artistsGrouped.associate { it.name to it.count }
                                         }
 
                                         if (filteredArtists.isEmpty()) {
@@ -483,7 +459,7 @@ fun MusicScreen(
                                         } else {
                                             ArtistListView(
                                                 artists = filteredArtists,
-                                                songCount = { artistsGrouped[it]?.size ?: 0 },
+                                                songCount = { artistCounts[it] ?: 0 },
                                                 onArtistSelected = { selectedArtist = it }
                                             )
                                         }

@@ -27,6 +27,8 @@ object AudioRepository {
             }
         }
 
+        // A zenekönyvtár innentől a Rust magban él (keresés, előadók, sor).
+        RustCore.setLibrary(audioList)
         return audioList
     }
 

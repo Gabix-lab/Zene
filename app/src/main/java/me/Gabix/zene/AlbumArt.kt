@@ -107,19 +107,35 @@ object AlbumArtLoader {
     ): Bitmap? {
         val px = targetPx(variant)
         val bitmap = lanes.withPermit {
-            withContext(Dispatchers.IO) { embeddedArt(context, song.contentUri, px) }
+            withContext(Dispatchers.IO) { embeddedArt(context, song, px) }
                 ?: withContext(Dispatchers.IO) { albumArt(context, song.albumId, px) }
         }
         bitmap?.let { cacheFor(variant).put(key, it) }
         return bitmap
     }
 
-    /** A dal fájljába ágyazott kép (mp3/flac/m4a esetén ez a valódi borító). */
-    private fun embeddedArt(context: Context, uri: Uri, targetPx: Int): Bitmap? {
+    /**
+     * A dal fájljába ágyazott kép (mp3/flac/m4a esetén ez a valódi borító).
+     *
+     * Az ID3v2 tag kiolvasása és a kép dekódolása/kicsinyítése a Rust magban
+     * történik. Ha a fájl nem ID3v2-es (pl. FLAC/M4A), a rendszer szolgáltatja a
+     * képet, amit szintén a Rust dekódol.
+     */
+    private fun embeddedArt(context: Context, song: AudioItem, targetPx: Int): Bitmap? {
+        readId3v2Tag(context, song.contentUri)?.let { tag ->
+            val jpeg = RustCore.decodeCover(tag, targetPx)
+            if (jpeg.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.let { return it }
+            }
+        }
+
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
-            retriever.embeddedPicture?.let { decodeScaled(it, targetPx) }
+            retriever.setDataSource(context, song.contentUri)
+            retriever.embeddedPicture?.let { picture ->
+                val jpeg = RustCore.decodeImage(picture, targetPx)
+                if (jpeg.isNotEmpty()) BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) else null
+            }
         } catch (_: Throwable) {
             null
         } finally {
@@ -127,7 +143,7 @@ object AlbumArtLoader {
         }
     }
 
-    /** Tartalék: album szintű borító. */
+    /** Tartalék: album szintű borító (a képfeldolgozás szintén a Rust magban van). */
     private fun albumArt(context: Context, albumId: Long, targetPx: Int): Bitmap? {
         if (albumId <= 0) return null
         val uri = ContentUris.withAppendedId(
@@ -136,45 +152,59 @@ object AlbumArtLoader {
         )
         return try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                decodeScaled(stream.readBytes(), targetPx)
+                val jpeg = RustCore.decodeImage(stream.readBytes(), targetPx)
+                if (jpeg.isNotEmpty()) BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) else null
             }
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun decodeScaled(bytes: ByteArray, targetPx: Int): Bitmap? {
-        if (bytes.isEmpty()) return null
-
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        var sampleSize = 1
-        val longest = maxOf(bounds.outWidth, bounds.outHeight)
-        while (longest / (sampleSize * 2) >= targetPx) {
-            sampleSize *= 2
-        }
-
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-
-        // A mintavételezés csak durván kicsinyít, ezért pontosan a kijelzési méretre húzzuk.
-        val decodedLongest = maxOf(decoded.width, decoded.height)
-        if (decodedLongest <= targetPx) return decoded
-
-        val scale = targetPx.toFloat() / decodedLongest
-        val width = (decoded.width * scale).toInt().coerceAtLeast(1)
-        val height = (decoded.height * scale).toInt().coerceAtLeast(1)
+    /**
+     * A fájl elejéről kiolvassa a teljes ID3v2 tagot (a 10 bájtos fejléc és a
+     * syncsafe méret alapján), hogy a Rust mag kinyerhesse belőle a borítót.
+     */
+    private fun readId3v2Tag(context: Context, uri: Uri): ByteArray? {
         return try {
-            val scaled = Bitmap.createScaledBitmap(decoded, width, height, true)
-            if (scaled !== decoded) decoded.recycle()
-            scaled
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val header = ByteArray(10)
+                var read = 0
+                while (read < header.size) {
+                    val n = input.read(header, read, header.size - read)
+                    if (n < 0) break
+                    read += n
+                }
+                if (read < header.size ||
+                    header[0] != 'I'.code.toByte() ||
+                    header[1] != 'D'.code.toByte() ||
+                    header[2] != '3'.code.toByte()
+                ) {
+                    return null
+                }
+
+                val versionMajor = header[3].toInt() and 0xFF
+                val flags = header[5].toInt() and 0xFF
+                val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+                    ((header[7].toInt() and 0x7F) shl 14) or
+                    ((header[8].toInt() and 0x7F) shl 7) or
+                    (header[9].toInt() and 0x7F)
+                if (tagSize <= 0 || tagSize > 32 * 1024 * 1024) return null
+
+                val hasFooter = versionMajor >= 4 && (flags and 0x10) != 0
+                val total = 10 + tagSize + if (hasFooter) 10 else 0
+                val tag = ByteArray(total)
+                System.arraycopy(header, 0, tag, 0, header.size)
+
+                var offset = header.size
+                while (offset < total) {
+                    val n = input.read(tag, offset, total - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+                if (offset >= 10 + tagSize) tag.copyOf(offset) else null
+            }
         } catch (_: Throwable) {
-            decoded
+            null
         }
     }
 }

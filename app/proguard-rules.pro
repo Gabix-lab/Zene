@@ -7,3 +7,7 @@
 
 -keep class me.Gabix.zene.AudioItem { *; }
 -keep class me.Gabix.zene.AudioRepository { *; }
+
+# A JNI a pontos osztály- és metódusnevekre hivatkozik (me.Gabix.zene.RustCore).
+-keep class me.Gabix.zene.RustCore { *; }
+-keepclasseswithmembernames class me.Gabix.zene.RustCore { native <methods>; }

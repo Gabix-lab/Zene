@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                         val d = controller.duration
                         playbackDurationState = if (d > 0) d else 0L
                     }
+                    syncRustPlayback()
                     if (!isPlayingState) break
                     delay(500)
                 }
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
                                 appVolumeState = newVol
                                 mediaController?.volume = newVol
                                 sharedPreferences.edit().putFloat("app_volume", newVol).apply()
+                                syncRustPlayback()
                             },
                             onPlayPause = { togglePlayPause() },
                             onNext = { mediaController?.seekToNextMediaItem() },
@@ -237,25 +239,42 @@ class MainActivity : ComponentActivity() {
                 controller.addListener(object : Player.Listener {
                     override fun onRepeatModeChanged(repeatMode: Int) {
                         repeatModeState = repeatMode
+                        RustCore.syncMode(
+                            repeatMode == Player.REPEAT_MODE_ONE,
+                            controller.shuffleModeEnabled
+                        )
                     }
 
                     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                         isShuffleModeState = shuffleModeEnabled
+                        RustCore.syncMode(
+                            controller.repeatMode == Player.REPEAT_MODE_ONE,
+                            shuffleModeEnabled
+                        )
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         isPlayingState = isPlaying
                         if (!isPlaying) playbackPositionState = controller.currentPosition
+                        syncRustPlayback()
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         currentMediaIdState = mediaItem?.mediaId
+                        RustCore.setCurrentTrack(mediaItem?.mediaId?.toLongOrNull() ?: -1L)
+                        syncRustPlayback()
                     }
                 })
                 repeatModeState = controller.repeatMode
                 isShuffleModeState = controller.shuffleModeEnabled
                 isPlayingState = controller.isPlaying
                 currentMediaIdState = controller.currentMediaItem?.mediaId
+                RustCore.syncMode(
+                    repeatModeState == Player.REPEAT_MODE_ONE,
+                    isShuffleModeState
+                )
+                RustCore.setCurrentTrack(currentMediaIdState?.toLongOrNull() ?: -1L)
+                syncRustPlayback()
                 controller.volume = appVolumeState
             } catch (t: Throwable) {
                 Log.e("MainActivity", "MediaController bind failed", t)
@@ -376,7 +395,11 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        val mediaItems = currentList.map {
+        // A sorrend és a kiválasztott dal helye a Rust magban készül el.
+        val queue = RustCore.buildQueue(currentList, song.id)
+        if (queue.songs.isEmpty()) return
+
+        val mediaItems = queue.songs.map {
             MediaItem.Builder()
                 .setUri(it.contentUri)
                 .setMediaId(it.id.toString())
@@ -394,12 +417,21 @@ class MainActivity : ComponentActivity() {
                 )
                 .build()
         }
-        val selectedIndex = currentList.indexOfFirst { it.id == song.id }
-        if (selectedIndex == -1) return
+        val selectedIndex = queue.startIndex.coerceIn(0, queue.songs.lastIndex)
 
         controller.setMediaItems(mediaItems, selectedIndex, 0L)
         controller.prepare()
         controller.play()
+    }
+
+    /** A pillanatnyi lejátszás-állapot átadása a Rust magnak. */
+    private fun syncRustPlayback() {
+        RustCore.updatePlayback(
+            playing = isPlayingState,
+            positionMs = playbackPositionState,
+            durationMs = playbackDurationState,
+            volume = appVolumeState
+        )
     }
 
     private fun cyclePlaybackMode() {
