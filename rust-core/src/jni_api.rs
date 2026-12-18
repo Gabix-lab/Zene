@@ -62,6 +62,19 @@ fn write_bytes(env: &mut JNIEnv<'_>, bytes: &[u8]) -> jbyteArray {
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// Kép átadása a Kotlin-oldalnak: 8 bájt fejléc (szélesség, magasság
+/// little-endian) + RGBA pixelek. Üres kép esetén üres tömböt adunk.
+fn write_image(env: &mut JNIEnv<'_>, image: art::DecodedImage) -> jbyteArray {
+    if image.is_empty() {
+        return write_bytes(env, &[]);
+    }
+    let mut out = Vec::with_capacity(8 + image.rgba.len());
+    out.extend_from_slice(&image.width.to_le_bytes());
+    out.extend_from_slice(&image.height.to_le_bytes());
+    out.extend_from_slice(&image.rgba);
+    write_bytes(env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_me_Gabix_zene_RustCore_nativeSetLibrary(
     mut env: JNIEnv<'_>,
@@ -219,7 +232,7 @@ pub extern "system" fn Java_me_Gabix_zene_RustCore_nativeDecodeCover(
 ) -> jbyteArray {
     let bytes = read_bytes(&mut env, &id3_tag);
     let result = art::cover_from_id3(&bytes, target_px.max(0) as u32);
-    write_bytes(&mut env, &result)
+    write_image(&mut env, result)
 }
 
 #[no_mangle]
@@ -231,5 +244,5 @@ pub extern "system" fn Java_me_Gabix_zene_RustCore_nativeDecodeImage(
 ) -> jbyteArray {
     let bytes = read_bytes(&mut env, &image_bytes);
     let result = art::decode_scaled(&bytes, target_px.max(0) as u32);
-    write_bytes(&mut env, &result)
+    write_image(&mut env, result)
 }

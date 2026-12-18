@@ -187,13 +187,19 @@ object RustCore {
         }
     }
 
-    /** ID3v2 tagből a beágyazott borító kiolvasása és JPEG-ként való visszaadása. */
+    /**
+     * ID3v2 tagből a beágyazott borító kiolvasása és kicsinyítése.
+     * Kimenet: 8 bájt fejléc (szélesség, magasság little-endian) + RGBA pixelek.
+     */
     fun decodeCover(id3Tag: ByteArray, targetPx: Int): ByteArray {
         if (!loaded || id3Tag.isEmpty()) return ByteArray(0)
         return nativeDecodeCover(id3Tag, targetPx) ?: ByteArray(0)
     }
 
-    /** Tetszőleges képbájtok (pl. albumart tartalék) kicsinyítése JPEG-ként. */
+    /**
+     * Tetszőleges képbájtok (pl. albumart tartalék) kicsinyítése.
+     * Kimenet: 8 bájt fejléc (szélesség, magasság little-endian) + RGBA pixelek.
+     */
     fun decodeImage(imageBytes: ByteArray, targetPx: Int): ByteArray {
         if (!loaded || imageBytes.isEmpty()) return ByteArray(0)
         return nativeDecodeImage(imageBytes, targetPx) ?: ByteArray(0)

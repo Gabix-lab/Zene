@@ -1,66 +1,92 @@
-use image::codecs::jpeg::JpegEncoder;
-use image::imageops::FilterType;
-use image::DynamicImage;
+use image::imageops;
+use image::{DynamicImage, RgbImage};
 use std::io::Cursor;
 
+/// Egy kicsinyített kép nyers RGBA pixelekkel. A `jni_api` ebből készít
+/// 8 bájtos fejlécet (szélesség, magasság little-endian) + RGBA törzset,
+/// amit a Kotlin-oldal közvetlenül Bitmapbe másol (nincs JPEG-kör).
+#[derive(Debug, Default)]
+pub struct DecodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl DecodedImage {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.width == 0 || self.height == 0 || self.rgba.is_empty()
+    }
+}
+
 /// A dal ID3v2 tagjéből kiolvassa az első beágyazott képet, majd a megjelenítési
-/// méretre (a hosszabb oldal `target_px`) kicsinyíti és JPEG-ként adja vissza.
-/// Üres eredményt ad, ha nincs kép vagy nem olvasható.
-pub fn cover_from_id3(tag_bytes: &[u8], target_px: u32) -> Vec<u8> {
+/// méretre (a hosszabb oldal `target_px`) kicsinyíti. Üres eredményt ad, ha nincs
+/// kép vagy nem olvasható.
+pub fn cover_from_id3(tag_bytes: &[u8], target_px: u32) -> DecodedImage {
     if tag_bytes.is_empty() {
-        return Vec::new();
+        return DecodedImage::empty();
     }
     let tag = match id3::Tag::read_from2(Cursor::new(tag_bytes)) {
         Ok(tag) => tag,
-        Err(_) => return Vec::new(),
+        Err(_) => return DecodedImage::empty(),
     };
     let picture = match tag.pictures().find(|picture| !picture.data.is_empty()) {
         Some(picture) => picture,
-        None => return Vec::new(),
+        None => return DecodedImage::empty(),
     };
     match image::load_from_memory(&picture.data) {
-        Ok(image) => encode_scaled(&image, target_px),
-        Err(_) => Vec::new(),
+        Ok(image) => scale_to_rgba(&image, target_px),
+        Err(_) => DecodedImage::empty(),
     }
 }
 
-/// Tetszőleges képbájtok (pl. albumart tartalék) dekódolása, kicsinyítése és
-/// JPEG-ként való visszaadása.
-pub fn decode_scaled(image_bytes: &[u8], target_px: u32) -> Vec<u8> {
+/// Tetszőleges képbájtok (pl. albumart tartalék) dekódolása és kicsinyítése.
+pub fn decode_scaled(image_bytes: &[u8], target_px: u32) -> DecodedImage {
     if image_bytes.is_empty() {
-        return Vec::new();
+        return DecodedImage::empty();
     }
     match image::load_from_memory(image_bytes) {
-        Ok(image) => encode_scaled(&image, target_px),
-        Err(_) => Vec::new(),
+        Ok(image) => scale_to_rgba(&image, target_px),
+        Err(_) => DecodedImage::empty(),
     }
 }
 
-fn encode_scaled(image: &DynamicImage, target_px: u32) -> Vec<u8> {
+fn scale_to_rgba(image: &DynamicImage, target_px: u32) -> DecodedImage {
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 {
-        return Vec::new();
+        return DecodedImage::empty();
     }
 
+    // A kicsinyítést a gyors, egész alapú box-mintavételezés végzi (`thumbnail`),
+    // ami lefelé skálázásnál gyakorlatilag ugyanolyan jó, mint egy drága
+    // konvolúciós szűrő, viszont töredék idő alatt fut a telefonon.
+    let rgb = image.to_rgb8();
     let longest = width.max(height);
+
     let resized;
-    let source: &DynamicImage = if target_px > 0 && longest > target_px {
+    let pixels: &RgbImage = if target_px > 0 && longest > target_px {
         let scale = target_px as f32 / longest as f32;
         let new_width = ((width as f32 * scale).round() as u32).max(1);
         let new_height = ((height as f32 * scale).round() as u32).max(1);
-        resized = image.resize_exact(new_width, new_height, FilterType::CatmullRom);
+        resized = imageops::thumbnail(&rgb, new_width, new_height);
         &resized
     } else {
-        image
+        &rgb
     };
 
-    let rgb = source.to_rgb8();
-    let mut out = Vec::new();
-    let mut encoder = JpegEncoder::new_with_quality(&mut out, 88);
-    if encoder.encode_image(&rgb).is_err() {
-        return Vec::new();
+    let (out_width, out_height) = pixels.dimensions();
+    let mut rgba = Vec::with_capacity((out_width as usize) * (out_height as usize) * 4);
+    for pixel in pixels.pixels() {
+        rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
     }
-    out
+    DecodedImage {
+        width: out_width,
+        height: out_height,
+        rgba,
+    }
 }
 
 #[cfg(test)]
@@ -78,10 +104,12 @@ mod tests {
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
 
-        let jpeg = decode_scaled(&png, 50);
-        assert!(!jpeg.is_empty());
-        let decoded = image::load_from_memory(&jpeg).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (50, 25));
+        let decoded = decode_scaled(&png, 50);
+        assert!(!decoded.is_empty());
+        assert_eq!((decoded.width, decoded.height), (50, 25));
+        assert_eq!(decoded.rgba.len(), 50 * 25 * 4);
+        assert_eq!(decoded.rgba[2], 120);
+        assert_eq!(decoded.rgba[3], 255);
     }
 
     #[test]

@@ -3,7 +3,6 @@ package me.Gabix.zene
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
@@ -40,6 +39,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 /** Milyen méretben kérjük a borítót. */
@@ -123,18 +124,14 @@ object AlbumArtLoader {
      */
     private fun embeddedArt(context: Context, song: AudioItem, targetPx: Int): Bitmap? {
         readId3v2Tag(context, song.contentUri)?.let { tag ->
-            val jpeg = RustCore.decodeCover(tag, targetPx)
-            if (jpeg.isNotEmpty()) {
-                BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.let { return it }
-            }
+            bitmapFromRgba(RustCore.decodeCover(tag, targetPx))?.let { return it }
         }
 
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, song.contentUri)
             retriever.embeddedPicture?.let { picture ->
-                val jpeg = RustCore.decodeImage(picture, targetPx)
-                if (jpeg.isNotEmpty()) BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) else null
+                bitmapFromRgba(RustCore.decodeImage(picture, targetPx))
             }
         } catch (_: Throwable) {
             null
@@ -152,9 +149,31 @@ object AlbumArtLoader {
         )
         return try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val jpeg = RustCore.decodeImage(stream.readBytes(), targetPx)
-                if (jpeg.isNotEmpty()) BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) else null
+                bitmapFromRgba(RustCore.decodeImage(stream.readBytes(), targetPx))
             }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * A Rust mag kimenetéből Bitmap: 8 bájt fejléc (szélesség, magasság
+     * little-endian) + RGBA pixelek. A Bitmap memóriája little-endian gépen
+     * pontosan RGBA sorrendű, ezért elég egy puffer-másolás (nincs JPEG-kör).
+     */
+    private fun bitmapFromRgba(bytes: ByteArray): Bitmap? {
+        if (bytes.size < 8) return null
+        val header = ByteBuffer.wrap(bytes, 0, 8).order(ByteOrder.LITTLE_ENDIAN)
+        val width = header.int
+        val height = header.int
+        if (width <= 0 || height <= 0) return null
+        val pixelBytes = width.toLong() * height.toLong() * 4L
+        if (bytes.size.toLong() != 8L + pixelBytes) return null
+
+        return try {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes, 8, pixelBytes.toInt()))
+            bitmap
         } catch (_: Throwable) {
             null
         }
