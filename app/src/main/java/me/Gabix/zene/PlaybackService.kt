@@ -3,7 +3,6 @@ package me.Gabix.zene
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
-import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -89,15 +88,13 @@ class PlaybackService : MediaSessionService() {
                             )
                         }
                         COMMAND_CLOSE_APP -> {
-                            // Leállítjuk a lejátszást
-                            session.player.stop()
-                            // Eltávolítjuk a MediaSession-t, ami megszünteti a Foreground értesítést
+                            // Leállítjuk a lejátszást és eltüntetjük az értesítést.
+                            // A folyamatot szándékosan nem öljük meg: azt az Android
+                            // kezeli, így nincs váratlan újraindulás vagy adatvesztés.
+                            session.player.pause()
+                            session.player.clearMediaItems()
                             stopForeground(STOP_FOREGROUND_REMOVE)
-                            session.release()
-                            // Bezárjuk a zenelejátszó Service-t
                             stopSelf()
-                            // Teljesen leállítjuk az alkalmazás folyamatát (processzét)
-                            Process.killProcess(Process.myPid())
                             return Futures.immediateFuture(
                                 SessionResult(SessionResult.RESULT_SUCCESS)
                             )

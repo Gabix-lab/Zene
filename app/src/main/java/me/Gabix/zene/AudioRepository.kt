@@ -39,6 +39,7 @@ object AudioRepository {
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.IS_MUSIC
@@ -59,6 +60,7 @@ object AudioRepository {
             val idColumn = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
             val titleColumn = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
             val artistColumn = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            val albumIdColumn = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
             val durationColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
             val isPendingColumn = cursor.getColumnIndex(MediaStore.Audio.Media.IS_PENDING)
 
@@ -70,10 +72,20 @@ object AudioRepository {
                 val id = cursor.getLong(idColumn)
                 val title = if (titleColumn >= 0) cursor.getString(titleColumn) ?: "Ismeretlen cím" else "Ismeretlen cím"
                 val artist = if (artistColumn >= 0) cursor.getString(artistColumn) ?: "Ismeretlen előadó" else "Ismeretlen előadó"
+                val albumId = if (albumIdColumn >= 0) cursor.getLong(albumIdColumn) else -1L
                 val duration = if (durationColumn >= 0) cursor.getLong(durationColumn) else 0L
 
                 val contentUri = ContentUris.withAppendedId(uri, id)
-                output.add(AudioItem(id, title, artist, duration, contentUri))
+                output.add(
+                    AudioItem(
+                        id = id,
+                        title = title,
+                        artist = artist,
+                        albumId = albumId,
+                        duration = duration,
+                        contentUri = contentUri
+                    )
+                )
             }
         }
     }

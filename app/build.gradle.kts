@@ -13,8 +13,8 @@ android {
         applicationId = "me.Gabix.zene"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 4
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -55,13 +55,20 @@ android {
         buildConfig = false
     }
 
+    // Csak a ténylegesen használt nyelvek erőforrásai kerüljenek az APK-ba.
+    androidResources {
+        localeFilters += listOf("hu", "en")
+    }
+
     packaging {
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "/META-INF/DEPENDENCIES",
                 "/META-INF/LICENSE*",
-                "/META-INF/NOTICE*"
+                "/META-INF/NOTICE*",
+                "/META-INF/*.kotlin_module",
+                "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
             )
         }
     }
@@ -79,13 +86,11 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
-    implementation(libs.androidx.media3.ui)
 
     implementation("androidx.compose.material:material-icons-core")
 

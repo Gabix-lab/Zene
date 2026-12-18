@@ -15,6 +15,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +55,20 @@ class MainActivity : ComponentActivity() {
     private var currentMediaIdState by mutableStateOf<String?>(null)
     private var loadJob: Job? = null
     private var observerRegistered = false
+    private var pendingDelete: AudioItem? = null
+
+    private val deleteRequestLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) {
+        pendingDelete?.let { song ->
+            if (currentMediaIdState == song.id.toString()) {
+                mediaController?.stop()
+                mediaController?.clearMediaItems()
+            }
+        }
+        pendingDelete = null
+        loadAudioFiles()
+    }
 
     private val sharedPreferences by lazy {
         getSharedPreferences("zene_settings", MODE_PRIVATE)
@@ -89,17 +104,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         appVolumeState = sharedPreferences.getFloat("app_volume", 1f)
 
         setContent {
             LaunchedEffect(isPlayingState, currentMediaIdState) {
+                // Csak lejátszás közben kérdezzük a pozíciót; álló helyzetben
+                // egyetlen frissítés után leáll a ciklus (nincs fölösleges ébresztés).
                 while (true) {
                     mediaController?.let { controller ->
                         playbackPositionState = controller.currentPosition
                         val d = controller.duration
                         playbackDurationState = if (d > 0) d else 0L
                     }
+                    if (!isPlayingState) break
                     delay(500)
                 }
             }
@@ -117,8 +136,8 @@ class MainActivity : ComponentActivity() {
                             isShuffleMode = isShuffleModeState,
                             isPlaying = isPlayingState,
                             currentMediaId = currentMediaIdState,
-                            playbackPosition = playbackPositionState,
-                            playbackDuration = playbackDurationState,
+                            playbackPosition = { playbackPositionState },
+                            playbackDuration = { playbackDurationState },
                             appVolume = appVolumeState,
                             onSongSelected = { song, list -> handleSongClick(song, list) },
                             onCycleMode = { cyclePlaybackMode() },
@@ -129,6 +148,9 @@ class MainActivity : ComponentActivity() {
                                 mediaController?.volume = newVol
                                 sharedPreferences.edit().putFloat("app_volume", newVol).apply()
                             },
+                            onPlayPause = { togglePlayPause() },
+                            onNext = { mediaController?.seekToNextMediaItem() },
+                            onPrevious = { mediaController?.seekToPrevious() },
                             modifier = Modifier.padding(innerPadding)
                         )
                     }
@@ -143,25 +165,54 @@ class MainActivity : ComponentActivity() {
 
     private fun deleteSong(song: AudioItem) {
         lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val uri = song.contentUri
-                val deletedRows = contentResolver.delete(uri, null, null)
+            val deletedRows = try {
+                contentResolver.delete(song.contentUri, null, null)
+            } catch (_: SecurityException) {
+                0
+            } catch (_: Throwable) {
+                0
+            }
+
+            if (deletedRows > 0) {
                 withContext(Dispatchers.Main) {
-                    if (deletedRows > 0) {
-                        Toast.makeText(this@MainActivity, "Dal sikeresen törölve", Toast.LENGTH_SHORT).show()
-                        loadAudioFiles()
-                    } else {
-                        Toast.makeText(this@MainActivity, "Nem sikerült törölni a fájlt (lehet rendszerfájl)", Toast.LENGTH_SHORT).show()
+                    if (currentMediaIdState == song.id.toString()) {
+                        mediaController?.stop()
+                        mediaController?.clearMediaItems()
                     }
+                    Toast.makeText(this@MainActivity, "Dal törölve", Toast.LENGTH_SHORT).show()
+                    loadAudioFiles()
                 }
-            } catch (e: SecurityException) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Nincs jogosultság a fájl törléséhez", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            // Android 11+: a rendszer kérjen megerősítést a törléshez.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val launched = try {
+                    val request = MediaStore.createDeleteRequest(
+                        contentResolver,
+                        listOf(song.contentUri)
+                    )
+                    withContext(Dispatchers.Main) {
+                        pendingDelete = song
+                        deleteRequestLauncher.launch(
+                            androidx.activity.result.IntentSenderRequest.Builder(
+                                request.intentSender
+                            ).build()
+                        )
+                    }
+                    true
+                } catch (_: Throwable) {
+                    false
                 }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Hiba történt a törlés során", Toast.LENGTH_SHORT).show()
-                }
+                if (launched) return@launch
+            }
+
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Nem sikerült törölni a fájlt (lehet rendszerfájl)",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -175,10 +226,13 @@ class MainActivity : ComponentActivity() {
         if (mediaControllerFuture != null) return
 
         val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        mediaControllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        mediaControllerFuture?.addListener({
+        val future = MediaController.Builder(this, sessionToken).buildAsync()
+        mediaControllerFuture = future
+        future.addListener({
+            // Ha közben új/belépő kapcsolat készült, ezt hagyjuk figyelmen kívül.
+            if (mediaControllerFuture !== future) return@addListener
             try {
-                val controller = mediaControllerFuture?.get() ?: return@addListener
+                val controller = future.get()
                 mediaController = controller
                 controller.addListener(object : Player.Listener {
                     override fun onRepeatModeChanged(repeatMode: Int) {
@@ -191,6 +245,7 @@ class MainActivity : ComponentActivity() {
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         isPlayingState = isPlaying
+                        if (!isPlaying) playbackPositionState = controller.currentPosition
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -204,12 +259,36 @@ class MainActivity : ComponentActivity() {
                 controller.volume = appVolumeState
             } catch (t: Throwable) {
                 Log.e("MainActivity", "MediaController bind failed", t)
+                if (mediaControllerFuture === future) {
+                    mediaControllerFuture = null
+                }
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun controller(): MediaController? {
+        mediaController?.let { if (it.isConnected) return it }
+        if (mediaControllerFuture == null) bindMediaController()
+        return null
+    }
+
+    private fun releaseMediaController() {
+        mediaController?.release()
+        mediaController = null
+        mediaControllerFuture?.let { MediaController.releaseFuture(it) }
+        mediaControllerFuture = null
+    }
+
+    private fun togglePlayPause() {
+        val c = controller() ?: return
+        if (c.isPlaying) c.pause() else c.play()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (mediaController == null && mediaControllerFuture == null) {
+            bindMediaController()
+        }
         if (hasAudioPermission()) {
             loadAudioFiles()
             registerMediaObserver()
@@ -274,7 +353,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadAudioFiles() {
-        lifecycleScope.launch(Dispatchers.IO) {
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch(Dispatchers.IO) {
             val songs = AudioRepository.fetchAudioFiles(this@MainActivity)
             withContext(Dispatchers.Main) {
                 songsState = songs
@@ -283,7 +363,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleSongClick(song: AudioItem, currentList: List<AudioItem> = songsState) {
-        val controller = mediaController ?: return
+        if (currentList.isEmpty()) return
+
+        val controller = controller() ?: return
 
         if (currentMediaIdState == song.id.toString()) {
             if (controller.isPlaying) {
@@ -294,12 +376,22 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        if (currentList.isEmpty()) return
-
         val mediaItems = currentList.map {
             MediaItem.Builder()
                 .setUri(it.contentUri)
                 .setMediaId(it.id.toString())
+                .setMediaMetadata(
+                    androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(it.title)
+                        .setArtist(it.artist)
+                        .setArtworkUri(
+                            android.content.ContentUris.withAppendedId(
+                                android.net.Uri.parse("content://media/external/audio/albumart"),
+                                it.albumId
+                            )
+                        )
+                        .build()
+                )
                 .build()
         }
         val selectedIndex = currentList.indexOfFirst { it.id == song.id }
@@ -311,19 +403,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cyclePlaybackMode() {
-        val controller = mediaController ?: return
+        val controller = controller() ?: return
         val command = SessionCommand(PlaybackService.COMMAND_CYCLE_MODE, Bundle.EMPTY)
         controller.sendCustomCommand(command, Bundle.EMPTY)
     }
 
     override fun onDestroy() {
         unregisterMediaObserver()
-        mediaController?.release()
-        mediaController = null
-        mediaControllerFuture?.let {
-            MediaController.releaseFuture(it)
-        }
-        mediaControllerFuture = null
+        releaseMediaController()
         super.onDestroy()
     }
 }
