@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Alairasi kulcs - soha ne keruljon a repoba
+keystore.properties
+*.jks
+*.keystore
